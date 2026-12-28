@@ -2,8 +2,8 @@ import {
   AlertTriangle,
   ArrowUpDown,
   PieChart as PieIcon,
-  Star,
   Ticket,
+  TrendingDown,
   TrendingUp,
   Wrench,
 } from 'lucide-react';
@@ -24,7 +24,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { DashboardMetrics, NavSection, TeamMemberRow } from '../types/sheets';
+import { DashboardMetrics, NavSection } from '../types/sheets';
 import { formatCompactCurrency, formatCurrency, formatNumber } from '../utils/format';
 
 interface OverviewViewProps {
@@ -34,7 +34,7 @@ interface OverviewViewProps {
   onNavigate: (section: NavSection, options?: { lowStockOnly?: boolean }) => void;
 }
 
-type TeamSortKey = 'miembro' | 'rol' | 'metricValue' | 'csat';
+type TeamSortKey = 'vendedor' | 'totalVentas' | 'diffPromedio';
 
 function Sparkline({
   values,
@@ -265,7 +265,7 @@ export function OverviewView({
   isDemoMode = false,
   onNavigate,
 }: OverviewViewProps) {
-  const [sortKey, setSortKey] = useState<TeamSortKey>('csat');
+  const [sortKey, setSortKey] = useState<TeamSortKey>('totalVentas');
   const [sortAsc, setSortAsc] = useState(false);
   const [hoveredFunnel, setHoveredFunnel] = useState<number | null>(null);
   const [hoveredMonth, setHoveredMonth] = useState<string>('Oct');
@@ -278,18 +278,38 @@ export function OverviewView({
     );
   }, [metrics.ventasVsMeta, hoveredMonth]);
 
-  const sortedTeam = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = q
-      ? metrics.equipo.filter(
-          (m) =>
-            m.miembro.toLowerCase().includes(q) ||
-            m.rol.toLowerCase().includes(q) ||
-            m.especialidad.toLowerCase().includes(q)
-        )
-      : metrics.equipo;
+  const sellerOverview = useMemo(() => {
+    const map = new Map<string, { vendedor: string; totalVentas: number; operaciones: number }>();
+    metrics.ventasConsolidadas.forEach((v) => {
+      const name = (v.Vendedor || 'Sin vendedor').trim() || 'Sin vendedor';
+      const key = name.toLowerCase();
+      const curr = map.get(key) ?? { vendedor: name, totalVentas: 0, operaciones: 0 };
+      curr.totalVentas += v.Total;
+      curr.operaciones += 1;
+      map.set(key, curr);
+    });
 
-    return [...filtered].sort((a, b) => {
+    const allSellers = Array.from(map.values());
+    const totalTeamSales = allSellers.reduce((s, r) => s + r.totalVentas, 0);
+    const avgSales = allSellers.length > 0 ? totalTeamSales / allSellers.length : 0;
+    const maxSales = allSellers.reduce((m, r) => Math.max(m, r.totalVentas), 0) || 1;
+
+    const enriched = allSellers.map((s) => {
+      const diffPromedio = s.totalVentas - avgSales;
+      const pctVsPromedio = avgSales > 0 ? ((s.totalVentas - avgSales) / avgSales) * 100 : 0;
+      return {
+        ...s,
+        diffPromedio,
+        pctVsPromedio,
+        superoPromedio: s.totalVentas >= avgSales,
+        widthPct: Math.max(6, Math.round((s.totalVentas / maxSales) * 100)),
+      };
+    });
+
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = q ? enriched.filter((s) => s.vendedor.toLowerCase().includes(q)) : enriched;
+
+    const sorted = [...filtered].sort((a, b) => {
       const av = a[sortKey];
       const bv = b[sortKey];
       if (typeof av === 'number' && typeof bv === 'number') {
@@ -299,7 +319,16 @@ export function OverviewView({
         ? String(av).localeCompare(String(bv))
         : String(bv).localeCompare(String(av));
     });
-  }, [metrics.equipo, searchQuery, sortKey, sortAsc]);
+
+    const aboveCount = enriched.filter((s) => s.superoPromedio).length;
+
+    return {
+      rows: sorted,
+      totalCount: enriched.length,
+      aboveCount,
+      avgSales,
+    };
+  }, [metrics.ventasConsolidadas, searchQuery, sortKey, sortAsc]);
 
   const handleSort = (key: TeamSortKey) => {
     if (sortKey === key) {
@@ -827,14 +856,21 @@ export function OverviewView({
           </div>
         </div>
 
-        {/* Panel Central: Rendimiento del Equipo */}
+        {/* Panel Central: Ventas por Vendedor vs Promedio */}
         <div className="dash-card rounded-xl p-5 lg:col-span-4 flex flex-col">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <h2 className="text-[15.5px] font-semibold text-slate-100">Rendimiento del Equipo</h2>
+          <div className="mb-3 flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-[15.5px] font-semibold text-slate-100 leading-tight">
+                Ventas por Vendedor
+              </h2>
+              <p className="mt-0.5 text-[11.5px] text-slate-400 tabular-nums">
+                Promedio: <strong className="text-cyan-300">{formatCurrency(sellerOverview.avgSales)}</strong>
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => onNavigate('equipo')}
-              className="text-[11.5px] font-medium text-cyan-400 hover:text-cyan-300 transition-colors"
+              className="shrink-0 text-[11.5px] font-medium text-cyan-400 hover:text-cyan-300 transition-colors"
             >
               Ver detalle
             </button>
@@ -843,81 +879,132 @@ export function OverviewView({
           <div className="overflow-x-auto flex-1">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-800 text-[11.5px] font-medium text-slate-400">
+                <tr className="border-b border-slate-800 text-[11px] font-medium text-slate-400">
                   <th className="py-2 pr-2">
                     <button
                       type="button"
-                      onClick={() => handleSort('miembro')}
+                      onClick={() => handleSort('vendedor')}
                       className="inline-flex items-center gap-1 hover:text-slate-200 transition-colors"
                     >
-                      Miembro
-                      {sortKey === 'miembro' && <ArrowUpDown className="h-3 w-3" />}
+                      Vendedor
+                      {sortKey === 'vendedor' && <ArrowUpDown className="h-3 w-3" />}
                     </button>
                   </th>
                   <th className="py-2 px-2">
                     <button
                       type="button"
-                      onClick={() => handleSort('rol')}
+                      onClick={() => handleSort('totalVentas')}
                       className="inline-flex items-center gap-1 hover:text-slate-200 transition-colors"
                     >
-                      Rol
-                      {sortKey === 'rol' && <ArrowUpDown className="h-3 w-3" />}
+                      Ventas
+                      {sortKey === 'totalVentas' && <ArrowUpDown className="h-3 w-3" />}
                     </button>
                   </th>
-                  <th className="py-2 px-2">
+                  <th className="py-2 px-2 text-right whitespace-nowrap">
                     <button
                       type="button"
-                      onClick={() => handleSort('metricValue')}
-                      className="inline-flex items-center gap-1 hover:text-slate-200 transition-colors"
+                      onClick={() => handleSort('diffPromedio')}
+                      className="inline-flex items-center justify-end gap-1 hover:text-slate-200 transition-colors"
                     >
-                      Ventas / Tickets
-                      {sortKey === 'metricValue' && <ArrowUpDown className="h-3 w-3" />}
+                      vs. Prom.
+                      {sortKey === 'diffPromedio' && <ArrowUpDown className="h-3 w-3" />}
                     </button>
                   </th>
-                  <th className="py-2 pl-2 text-right">
-                    <button
-                      type="button"
-                      onClick={() => handleSort('csat')}
-                      className="inline-flex items-center gap-1 hover:text-slate-200 transition-colors"
-                    >
-                      CSAT
-                      {sortKey === 'csat' && <ArrowUpDown className="h-3 w-3" />}
-                    </button>
-                  </th>
+                  <th className="py-2 pl-2 text-right whitespace-nowrap">Estado</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/65 text-[13px]">
-                {sortedTeam.map((member: TeamMemberRow) => (
-                  <tr
-                    key={member.id}
-                    onClick={() => onNavigate('equipo')}
-                    className="cursor-pointer hover:bg-slate-800/35 transition-colors"
-                  >
-                    <td className="py-3 pr-2 font-medium text-slate-100 whitespace-nowrap">
-                      {member.miembro}
-                    </td>
-                    <td className="py-3 px-2 text-slate-300 whitespace-nowrap">{member.rol}</td>
-                    <td className="py-3 px-2 font-medium text-slate-200 tabular-nums whitespace-nowrap">
-                      {member.metricDisplay}
-                    </td>
-                    <td className="py-3 pl-2 text-right whitespace-nowrap">
-                      <span className="inline-flex items-center justify-end gap-1 font-medium text-slate-100 tabular-nums">
-                        {member.csat.toFixed(1)}/5
-                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-                {!sortedTeam.length && (
+              <tbody className="divide-y divide-slate-800/65 text-[12px]">
+                {sellerOverview.rows.slice(0, 6).map((seller) => {
+                  const above = seller.superoPromedio;
+                  const compactDiff =
+                    Math.abs(seller.diffPromedio) >= 10000
+                      ? formatCompactCurrency(seller.diffPromedio)
+                      : formatCurrency(seller.diffPromedio);
+                  return (
+                    <tr
+                      key={seller.vendedor}
+                      onClick={() => onNavigate('equipo')}
+                      className="cursor-pointer hover:bg-slate-800/35 transition-colors"
+                    >
+                      <td className="py-2.5 pr-2 whitespace-nowrap">
+                        <p className="font-medium text-slate-100 leading-tight">{seller.vendedor}</p>
+                        <p className="text-[10.5px] text-slate-500 tabular-nums">
+                          {seller.operaciones} {seller.operaciones === 1 ? 'venta' : 'ventas'}
+                        </p>
+                      </td>
+                      <td className="py-2.5 px-2 min-w-[96px]">
+                        <p className="font-semibold text-slate-100 tabular-nums leading-tight">
+                          {seller.totalVentas >= 100000
+                            ? formatCompactCurrency(seller.totalVentas)
+                            : formatCurrency(seller.totalVentas)}
+                        </p>
+                        <div className="mt-1 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${above ? 'bg-emerald-500' : 'bg-cyan-500/70'}`}
+                            style={{ width: `${seller.widthPct}%` }}
+                          />
+                        </div>
+                      </td>
+                      <td
+                        className={`py-2.5 px-2 text-right tabular-nums whitespace-nowrap ${
+                          above ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        <p className="font-semibold leading-tight">
+                          {seller.diffPromedio >= 0 ? '+' : ''}
+                          {compactDiff}
+                        </p>
+                        <p className="text-[10.5px] opacity-85">
+                          {seller.pctVsPromedio >= 0 ? '+' : ''}
+                          {seller.pctVsPromedio.toFixed(0)}%
+                        </p>
+                      </td>
+                      <td className="py-2.5 pl-2 text-right whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center justify-end gap-1 text-[11px] font-semibold ${
+                            above ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {above ? (
+                            <>
+                              <TrendingUp className="h-3.5 w-3.5 shrink-0" />
+                              Superó
+                            </>
+                          ) : (
+                            <>
+                              <TrendingDown className="h-3.5 w-3.5 shrink-0" />
+                              No superó
+                            </>
+                          )}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!sellerOverview.rows.length && (
                   <tr>
                     <td colSpan={4} className="py-6 text-center text-[12.5px] text-slate-400">
-                      No se encontraron miembros con "{searchQuery}".
+                      {searchQuery
+                        ? `No se encontraron vendedores con "${searchQuery}".`
+                        : 'Sin ventas registradas en este periodo.'}
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
+
+          {sellerOverview.totalCount > 1 && (
+            <div className="mt-2.5 flex items-center justify-between border-t border-slate-800/80 pt-2 text-[11px] text-slate-400 tabular-nums">
+              <span>
+                <strong className="text-emerald-400">{sellerOverview.aboveCount}</strong> de{' '}
+                {sellerOverview.totalCount} superaron el promedio
+              </span>
+              {sellerOverview.rows.length > 6 && (
+                <span>+{sellerOverview.rows.length - 6} más en Equipo</span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Panel Derecho: Taller Técnico + Rotación de Inventario */}
