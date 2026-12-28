@@ -1,0 +1,6 @@
+{
+  "name": "Panel de Control - TI y Soporte",
+  "description": "Dashboard ejecutivo en tiempo real para negocio de computación, retail de hardware y servicio técnico conectado directamente a Google Sheets (Hoja de Cálculo).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
